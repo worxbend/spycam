@@ -8,15 +8,16 @@ Captures JPEG frames directly from the ESP32-CAM and sends the latest frame to a
 camera task -> latest_frame slot -> tcp sender task
 ```
 
-The camera task captures JPEG frames directly from the ESP32 camera driver. The latest-frame slot stores only one unsent frame at a time. If the TCP sender is slow or the server is unavailable, stale frames are returned to the camera driver and dropped.
+The camera task captures JPEG frames directly from the ESP32 camera driver. The latest-frame slot stores only one unsent frame at a time. A newer capture drops the previous unsent frame only when `capture()` can obtain a driver buffer. With `fb_count` 2, a buffer held by the sender plus a buffer held by the slot leaves none free, so capture fails instead of dropping. With `fb_count` 1, the slot alone occupies the only buffer, including while the sender waits to reconnect.
 
-The sender task owns all network I/O. It reconnects WiFi and TCP forever with exponential backoff, then resumes streaming from the newest available frame.
+The sender task owns all network I/O. It reconnects Wi-Fi and TCP with exponential backoff after a failed connect, and after a failed send once the driver buffer has been released. A successful TCP connect does not clear that backoff. A successful send does. It then resumes streaming from the newest available frame.
 
 ### Source layout
 
 | File | Role |
 | --- | --- |
-| `src/main.cpp` | Composition root. The only file that reads `AppConfig.h`: it builds the settings structs, creates the two objects, and starts the two tasks. |
+| `src/main.cpp` | Composition root. The only file that reads `AppConfig.h`: it builds the settings structs, creates the objects, and starts the two tasks. |
+| `src/RuntimeTasks.cpp` | Camera loop and sender loop. They receive a `RuntimeContext` and do not include `AppConfig.h`. |
 | `include/AppConfig.h` | Every tunable value, plus a throttling guide for when the board cannot keep up. |
 | `CameraManager` | Owns the ESP32 camera driver. Takes a `camera::Settings`. |
 | `TcpFrameSender` | Owns Wi-Fi, the socket, reconnection, and backoff. Takes a `sender::Settings`. |
@@ -53,7 +54,7 @@ Receiver rules:
 - Read exactly `payload length` bytes for the JPEG.
 - Treat TCP disconnects as normal; the ESP32 client will reconnect and continue with later frames.
 
-The sequence number is useful for detecting dropped frames. The timestamp is the ESP32 `millis()` value when the frame header is built; it is not wall-clock time.
+The sequence number increments when a send is attempted on a live connection, including when that write then fails. A gap means an attempted send did not complete before a later one. A slot drop never increments the sequence. The timestamp is the ESP32 `millis()` value when the frame header is built; it is not wall-clock time.
 
 ## Configuration
 

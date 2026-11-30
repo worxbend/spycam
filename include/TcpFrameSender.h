@@ -3,18 +3,30 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
-#include "esp_camera.h"
 
 #include "ByteSink.h"
 #include "SenderSettings.h"
 
 class TcpFrameSender {
 public:
+  // Skipped: nothing was written and the caller must not back off here
+  // (empty payload, or the link is already down and ensureConnected owns the wait).
+  // Failed: a write was attempted and the caller must back off after releasing
+  // the driver buffer. Sent: the frame was written.
+  enum class SendResult : uint8_t { Skipped, Failed, Sent };
+
   explicit TcpFrameSender(const sender::Settings &settings);
+  TcpFrameSender(const TcpFrameSender &) = delete;
+  TcpFrameSender &operator=(const TcpFrameSender &) = delete;
+  TcpFrameSender(TcpFrameSender &&) = delete;
+  TcpFrameSender &operator=(TcpFrameSender &&) = delete;
 
   void begin();
   bool ensureConnected();
-  bool sendFrame(camera_fb_t *frame);
+  SendResult sendFrame(const uint8_t *payload, size_t len);
+  // Sleeps the current reconnect backoff. Call only after the driver buffer
+  // for this attempt has been released.
+  void backoffAfterFailedSend();
   void disconnect();
 
 private:
@@ -42,4 +54,5 @@ private:
   uint32_t sentFrames_;
   uint32_t failedSends_;
   uint32_t lastStatusAt_;
+  uint32_t lastSendMs_;
 };

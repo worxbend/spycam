@@ -2,18 +2,10 @@
 
 #include <stdint.h>
 
+#include "CameraRotation.h"
 #include "esp_camera.h"
 
 namespace camera {
-
-// Image orientation correction applied after the sensor is initialized. Use this
-// to fix an upside-down or mirrored physical mount without changing server code.
-enum class Rotation : uint8_t {
-  None      = 0,
-  FlipV     = 1,
-  FlipH     = 2,
-  Rotate180 = 3,
-};
 
 // Everything CameraManager needs, handed to it at construction.
 //

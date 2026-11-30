@@ -7,9 +7,9 @@ namespace sender {
 // Everything TcpFrameSender needs to do its job, handed to it at construction.
 //
 // This is the sender's entire input surface, written down in one place: reading
-// the struct tells you what the class depends on without opening the .cpp. It
-// also means a sender is not tied to one global configuration, so two of them
-// can point at different servers.
+// the struct tells you what the class depends on without opening the .cpp.
+// The process has one Wi-Fi radio. These settings describe one sender object,
+// not a second association.
 struct Settings {
   // Network the board joins. An empty password means an open network.
   const char *wifiSsid;

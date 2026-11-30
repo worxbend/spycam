@@ -3,6 +3,7 @@
 #include "AppConfig.h"
 #include "CameraManager.h"
 #include "LatestFrameSlot.h"
+#include "RuntimeTasks.h"
 #include "SerialLog.h"
 #include "TcpFrameSender.h"
 
@@ -15,69 +16,13 @@ namespace
   LatestFrameSlot latestFrame;
   TcpFrameSender frameSender(app_config::senderSettings());
 
-  void cameraTask(void *parameter)
-  {
-    static_cast<void>(parameter);
-    TickType_t lastWake = xTaskGetTickCount();
-    uint32_t capturedFrames = 0;
-    uint32_t captureFailures = 0;
-    uint32_t lastStatusAt = millis();
-
-    for (;;)
-    {
-      camera_fb_t *frame = cameraManager.capture();
-      if (frame == nullptr)
-      {
-        ++captureFailures;
-        serial_log::warn("Camera capture failed");
-        vTaskDelay(pdMS_TO_TICKS(250));
-        lastWake = xTaskGetTickCount();
-        continue;
-      }
-
-      ++capturedFrames;
-      latestFrame.put(frame);
-
-      const uint32_t now = millis();
-      if (now - lastStatusAt >= app_config::STATUS_LOG_INTERVAL_MS)
-      {
-        serial_log::info("Camera task: captured=%lu capture_failures=%lu",
-                         static_cast<unsigned long>(capturedFrames),
-                         static_cast<unsigned long>(captureFailures));
-        lastStatusAt = now;
-      }
-
-      if (xTaskDelayUntil(&lastWake, pdMS_TO_TICKS(app_config::FRAME_INTERVAL_MS)) == pdFALSE)
-      {
-        // The capture overran the period. Drop the backlog rather than
-        // free-running at full rate until the deadline catches up.
-        lastWake = xTaskGetTickCount();
-      }
-    }
-  }
-
-  void senderTask(void *parameter)
-  {
-    static_cast<void>(parameter);
-    frameSender.begin();
-
-    for (;;)
-    {
-      if (!frameSender.ensureConnected())
-      {
-        continue;
-      }
-
-      camera_fb_t *frame = latestFrame.takeLatest(pdMS_TO_TICKS(1000));
-      if (frame == nullptr)
-      {
-        continue;
-      }
-
-      frameSender.sendFrame(frame);
-      cameraManager.release(frame);
-    }
-  }
+  RuntimeContext runtimeContext{
+      .camera = &cameraManager,
+      .slot = &latestFrame,
+      .sender = &frameSender,
+      .statusLogIntervalMs = app_config::STATUS_LOG_INTERVAL_MS,
+      .frameIntervalMs = app_config::FRAME_INTERVAL_MS,
+  };
 
 } // namespace
 
@@ -111,10 +56,10 @@ void setup()
   BaseType_t taskCreated = xTaskCreatePinnedToCore(cameraTask,
                                                    "camera",
                                                    app_config::CAMERA_TASK_STACK,
-                                                   nullptr,
+                                                   &runtimeContext,
                                                    app_config::CAMERA_TASK_PRIORITY,
                                                    nullptr,
-                                                   1);
+                                                   app_config::CAMERA_TASK_CORE);
   if (taskCreated != pdPASS)
   {
     serial_log::error("Failed to create camera task");
@@ -126,10 +71,10 @@ void setup()
   taskCreated = xTaskCreatePinnedToCore(senderTask,
                                         "tcp_sender",
                                         app_config::SENDER_TASK_STACK,
-                                        nullptr,
+                                        &runtimeContext,
                                         app_config::SENDER_TASK_PRIORITY,
                                         nullptr,
-                                        0);
+                                        app_config::SENDER_TASK_CORE);
   if (taskCreated != pdPASS)
   {
     serial_log::error("Failed to create TCP sender task");

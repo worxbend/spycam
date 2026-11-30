@@ -1,8 +1,7 @@
 #include "TcpFrameSender.h"
 
-#include <algorithm>
-
 #include "FrameWriter.h"
+#include "ReconnectBackoff.h"
 #include "SerialLog.h"
 
 namespace {
@@ -15,7 +14,8 @@ TcpFrameSender::TcpFrameSender(const sender::Settings &settings)
       backoffMs_(settings.reconnectBackoffMinMs),
       sentFrames_(0),
       failedSends_(0),
-      lastStatusAt_(0)
+      lastStatusAt_(0),
+      lastSendMs_(0)
 {
 }
 
@@ -25,8 +25,6 @@ void TcpFrameSender::begin()
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(settings_.wifiSleepEnabled);
   WiFi.persistent(false);
-  client_.setNoDelay(true);
-  client_.setTimeout(settings_.sendTimeoutMs / 1000);
   lastStatusAt_ = millis();
 }
 
@@ -38,37 +36,35 @@ bool TcpFrameSender::ensureConnected()
   return ensureTcpConnected();
 }
 
-bool TcpFrameSender::sendFrame(camera_fb_t *frame)
+TcpFrameSender::SendResult TcpFrameSender::sendFrame(const uint8_t *payload, size_t len)
 {
-  if (frame == nullptr || frame->buf == nullptr || frame->len == 0) {
-    return false;
+  if (payload == nullptr || len == 0) {
+    return SendResult::Skipped;
   }
 
-  // Non-blocking precondition only: never sleep in a reconnect backoff here,
-  // because the caller is holding a camera frame buffer while we run. The
-  // sender task's own ensureConnected() does the waiting, at a point where no
-  // buffer is checked out.
+  // Never sleep in a reconnect backoff here. The caller is holding a camera
+  // frame buffer. backoffAfterFailedSend() runs only after that buffer is released.
   if (WiFi.status() != WL_CONNECTED || !client_.connected()) {
     disconnect();
-    return false;
+    return SendResult::Skipped;
   }
 
   frame_protocol::FrameMetadata meta;
   meta.sequence = sequence_++;
-  meta.payloadLen = static_cast<uint32_t>(frame->len);
+  meta.payloadLen = static_cast<uint32_t>(len);
   meta.timestampMs = millis();
   meta.cameraId = settings_.cameraId;
 
   ClientSink sink(*this);
   const uint32_t startedAt = millis();
-  const bool sent = frame_protocol::writeFrame(sink, meta, frame->buf);
-  const uint32_t elapsed = millis() - startedAt;
+  const bool sent = frame_protocol::writeFrame(sink, meta, payload);
+  lastSendMs_ = millis() - startedAt;
 
   if (!sent) {
     ++failedSends_;
     serial_log::warn("TCP send failed; connection will be reopened");
     disconnect();
-    return false;
+    return SendResult::Failed;
   }
 
   ++sentFrames_;
@@ -76,26 +72,34 @@ bool TcpFrameSender::sendFrame(camera_fb_t *frame)
   serial_log::debug("Sent frame camera=%lu seq=%lu bytes=%u elapsed=%lums",
                     static_cast<unsigned long>(settings_.cameraId),
                     static_cast<unsigned long>(sequence_ - 1),
-                    static_cast<unsigned>(frame->len),
-                    static_cast<unsigned long>(elapsed));
+                    static_cast<unsigned>(len),
+                    static_cast<unsigned long>(lastSendMs_));
 
   const uint32_t now = millis();
   if (now - lastStatusAt_ >= settings_.statusLogIntervalMs) {
-    serial_log::info("Sender task: sent=%lu failed_sends=%lu last_seq=%lu wifi_rssi=%ld",
-                     static_cast<unsigned long>(sentFrames_),
-                     static_cast<unsigned long>(failedSends_),
-                     static_cast<unsigned long>(sequence_ - 1),
-                     static_cast<long>(WiFi.RSSI()));
+    serial_log::info(
+        "Sender task: sent=%lu failed_sends=%lu last_seq=%lu wifi_rssi=%ld last_send_ms=%lu stack_hwm=%lu",
+        static_cast<unsigned long>(sentFrames_),
+        static_cast<unsigned long>(failedSends_),
+        static_cast<unsigned long>(sequence_ - 1),
+        static_cast<long>(WiFi.RSSI()),
+        static_cast<unsigned long>(lastSendMs_),
+        static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
     lastStatusAt_ = now;
   }
 
-  if (elapsed > settings_.frameIntervalMs) {
+  if (lastSendMs_ > settings_.frameIntervalMs) {
     serial_log::warn("Sender is slower than capture interval (%lums > %lums); stale frames will be dropped",
-                     static_cast<unsigned long>(elapsed),
+                     static_cast<unsigned long>(lastSendMs_),
                      static_cast<unsigned long>(settings_.frameIntervalMs));
   }
 
-  return true;
+  return SendResult::Sent;
+}
+
+void TcpFrameSender::backoffAfterFailedSend()
+{
+  waitBackoff();
 }
 
 void TcpFrameSender::disconnect()
@@ -150,8 +154,11 @@ bool TcpFrameSender::ensureTcpConnected()
     return false;
   }
 
+  // begin() runs before a socket exists, so Nagle can only be cleared here.
+  // connect() also overwrites the client's timeout with tcpConnectTimeoutMs.
+  // sendAll keeps its own millis budget and does not call setTimeout.
+  client_.setNoDelay(true);
   serial_log::info("TCP connected");
-  resetBackoff();
   return true;
 }
 
@@ -186,13 +193,13 @@ bool TcpFrameSender::sendAll(const uint8_t *data, size_t len)
 
 void TcpFrameSender::waitBackoff()
 {
-  const uint32_t delayMs = backoffMs_;
-  backoffMs_ = std::min(backoffMs_ * 2, settings_.reconnectBackoffMaxMs);
-  serial_log::info("Reconnect backoff %lums", static_cast<unsigned long>(delayMs));
-  vTaskDelay(pdMS_TO_TICKS(delayMs));
+  const reconnect_backoff::Step step = reconnect_backoff::step(backoffMs_, settings_.reconnectBackoffMaxMs);
+  backoffMs_ = step.nextMs;
+  serial_log::info("Reconnect backoff %lums", static_cast<unsigned long>(step.delayMs));
+  vTaskDelay(pdMS_TO_TICKS(step.delayMs));
 }
 
 void TcpFrameSender::resetBackoff()
 {
-  backoffMs_ = settings_.reconnectBackoffMinMs;
+  backoffMs_ = reconnect_backoff::reset(settings_.reconnectBackoffMinMs);
 }

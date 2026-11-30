@@ -13,6 +13,9 @@ public:
 
   bool begin();
   camera_fb_t *capture();
+  // Function-pointer form so the frame slot can return a buffer without
+  // including this class. `release` calls the same function.
+  static void releaseBuffer(camera_fb_t *frame);
   void release(camera_fb_t *frame);
 
 private:

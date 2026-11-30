@@ -55,13 +55,9 @@ bool CameraManager::begin()
   if (sensor != nullptr) {
     sensor->set_framesize(sensor, config.frame_size);
     sensor->set_quality(sensor, settings_.jpegQuality);
-    const camera::Rotation rotation = settings_.rotation;
-    const bool flipVertically =
-      rotation == camera::Rotation::FlipV || rotation == camera::Rotation::Rotate180;
-    const bool mirrorHorizontally =
-      rotation == camera::Rotation::FlipH || rotation == camera::Rotation::Rotate180;
-    sensor->set_vflip(sensor, flipVertically ? 1 : 0);
-    sensor->set_hmirror(sensor, mirrorHorizontally ? 1 : 0);
+    const camera::Orientation orientation = camera::orientationFlags(settings_.rotation);
+    sensor->set_vflip(sensor, orientation.verticalFlip);
+    sensor->set_hmirror(sensor, orientation.horizontalMirror);
   }
 
   serial_log::info("Camera ready: frame_size=%d quality=%d fb_count=%d psram=%s",
@@ -77,9 +73,14 @@ camera_fb_t *CameraManager::capture()
   return esp_camera_fb_get();
 }
 
-void CameraManager::release(camera_fb_t *frame)
+void CameraManager::releaseBuffer(camera_fb_t *frame)
 {
   if (frame != nullptr) {
     esp_camera_fb_return(frame);
   }
+}
+
+void CameraManager::release(camera_fb_t *frame)
+{
+  releaseBuffer(frame);
 }

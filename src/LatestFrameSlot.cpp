@@ -2,7 +2,8 @@
 
 #include "SerialLog.h"
 
-LatestFrameSlot::LatestFrameSlot() : mutex_(nullptr), frameReady_(nullptr), frame_(nullptr)
+LatestFrameSlot::LatestFrameSlot()
+    : mutex_(nullptr), frameReady_(nullptr), frame_(nullptr), staleDrops_(0)
 {
 }
 
@@ -13,13 +14,15 @@ bool LatestFrameSlot::begin()
   return mutex_ != nullptr && frameReady_ != nullptr;
 }
 
-void LatestFrameSlot::put(camera_fb_t *frame)
+void LatestFrameSlot::put(camera_fb_t *frame, Releaser release)
 {
-  if (frame == nullptr || mutex_ == nullptr || frameReady_ == nullptr) {
-    if (frame != nullptr) {
-      serial_log::warn("Dropping frame because latest-frame slot is not initialized");
-      esp_camera_fb_return(frame);
-    }
+  if (frame == nullptr) {
+    return;
+  }
+
+  if (mutex_ == nullptr || frameReady_ == nullptr) {
+    serial_log::warn("Dropping frame because latest-frame slot is not initialized");
+    release(frame);
     return;
   }
 
@@ -30,8 +33,9 @@ void LatestFrameSlot::put(camera_fb_t *frame)
   xSemaphoreGive(mutex_);
 
   if (staleFrame != nullptr) {
+    ++staleDrops_;
     serial_log::debug("Dropping stale frame before sender consumed it");
-    esp_camera_fb_return(staleFrame);
+    release(staleFrame);
   }
 
   xSemaphoreGive(frameReady_);

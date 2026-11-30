@@ -112,6 +112,7 @@ constexpr uint32_t TARGET_FPS = 4;
 static_assert(TARGET_FPS > 0, "TARGET_FPS must be greater than zero");
 // Derived from TARGET_FPS; the capture loop's target period.
 constexpr uint32_t FRAME_INTERVAL_MS = 1000 / TARGET_FPS;
+static_assert(FRAME_INTERVAL_MS > 0, "FRAME_INTERVAL_MS must be greater than zero");
 
 // Modem sleep is off by default because it adds latency and destabilizes
 // continuous JPEG streaming on this board. Set to true to trade streaming
@@ -135,6 +136,9 @@ constexpr uint32_t SENDER_TASK_STACK = 8192;
 // sending happens in the background.
 constexpr UBaseType_t CAMERA_TASK_PRIORITY = 2;
 constexpr UBaseType_t SENDER_TASK_PRIORITY = 1;
+// Camera on core 1, sender on core 0. The Arduino loop task is not one of these.
+constexpr BaseType_t CAMERA_TASK_CORE = 1;
+constexpr BaseType_t SENDER_TASK_CORE = 0;
 static_assert(CAMERA_TASK_PRIORITY > SENDER_TASK_PRIORITY,
               "The camera task must outrank the sender task");
 
@@ -142,32 +146,32 @@ static_assert(CAMERA_TASK_PRIORITY > SENDER_TASK_PRIORITY,
 constexpr camera::Settings cameraSettings()
 {
   return camera::Settings{
-      CAMERA_FRAME_SIZE,
-      CAMERA_FRAME_SIZE_NO_PSRAM,
-      CAMERA_JPEG_QUALITY,
-      CAMERA_FB_COUNT,
-      CAMERA_FB_COUNT_NO_PSRAM,
-      CAMERA_XCLK_FREQ_HZ,
-      CAMERA_ROTATION,
+      .frameSize = CAMERA_FRAME_SIZE,
+      .frameSizeNoPsram = CAMERA_FRAME_SIZE_NO_PSRAM,
+      .jpegQuality = CAMERA_JPEG_QUALITY,
+      .fbCount = CAMERA_FB_COUNT,
+      .fbCountNoPsram = CAMERA_FB_COUNT_NO_PSRAM,
+      .xclkFreqHz = CAMERA_XCLK_FREQ_HZ,
+      .rotation = CAMERA_ROTATION,
   };
 }
 
 constexpr sender::Settings senderSettings()
 {
   return sender::Settings{
-      WIFI_SSID,
-      WIFI_PASSWORD,
-      WIFI_SLEEP_ENABLED,
-      SERVER_HOST,
-      SERVER_PORT,
-      CAMERA_ID,
-      WIFI_CONNECT_TIMEOUT_MS,
-      TCP_CONNECT_TIMEOUT_MS,
-      SEND_TIMEOUT_MS,
-      RECONNECT_BACKOFF_MIN_MS,
-      RECONNECT_BACKOFF_MAX_MS,
-      STATUS_LOG_INTERVAL_MS,
-      FRAME_INTERVAL_MS,
+      .wifiSsid = WIFI_SSID,
+      .wifiPassword = WIFI_PASSWORD,
+      .wifiSleepEnabled = WIFI_SLEEP_ENABLED,
+      .host = SERVER_HOST,
+      .port = SERVER_PORT,
+      .cameraId = CAMERA_ID,
+      .wifiConnectTimeoutMs = WIFI_CONNECT_TIMEOUT_MS,
+      .tcpConnectTimeoutMs = TCP_CONNECT_TIMEOUT_MS,
+      .sendTimeoutMs = SEND_TIMEOUT_MS,
+      .reconnectBackoffMinMs = RECONNECT_BACKOFF_MIN_MS,
+      .reconnectBackoffMaxMs = RECONNECT_BACKOFF_MAX_MS,
+      .statusLogIntervalMs = STATUS_LOG_INTERVAL_MS,
+      .frameIntervalMs = FRAME_INTERVAL_MS,
   };
 }
 
